@@ -779,6 +779,38 @@ impl VrDoctorApp {
         ui.small("How sharp VRDoctor VR itself renders. Higher looks crisper but costs GPU; lower is smoother. (Game streaming resolution lives in the WiVRn app on the Quest.)");
         ui.separator();
 
+        ui.label(egui::RichText::new("🌊 Smooth mode").size(17.0).strong().color(accent()));
+        ui.small("One click: steadier streaming on Wi-Fi — pins the WiVRn encoder to VAAPI + H.265 and sets 90 Hz / 100% render scale. Bitrate, streaming resolution and the headset refresh rate are still set in the WiVRn app on the Quest.");
+        if ui.button("🌊 Smooth mode").clicked() {
+            let home = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default());
+            let install = crate::smooth::WivrnInstall {
+                native: crate::which("wivrn-server").is_some() || crate::which("wivrn-dashboard").is_some(),
+                flatpak: crate::flatpak_installed("io.github.wivrn.wivrn"),
+            };
+            match crate::smooth::apply_smooth(&mut self.cfg, &home, install) {
+                Ok(lines) => {
+                    self.save_cfg();
+                    self.status = format!("Smooth mode on: {}", lines.join(" · "));
+                }
+                Err(e) => self.status = format!("Smooth mode failed: {e}"),
+            }
+        }
+        if crate::smooth::backup_exists() {
+            ui.horizontal(|ui| {
+                ui.small("Smooth mode was applied — your old settings are saved.");
+                if ui.button("↩ Restore previous settings").clicked() {
+                    match crate::smooth::restore_smooth(&mut self.cfg) {
+                        Ok(lines) => {
+                            self.save_cfg();
+                            self.status = format!("Smooth mode undone: {}", lines.join(" · "));
+                        }
+                        Err(e) => self.status = format!("Restore failed: {e}"),
+                    }
+                }
+            });
+        }
+        ui.separator();
+
         ui.label(egui::RichText::new("Environment (VR Home)").size(17.0).strong().color(accent()));
         ui.small("The world you stand in inside VRDoctor VR.");
         ui.horizontal_wrapped(|ui| {

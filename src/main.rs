@@ -18,6 +18,7 @@
 //!   5. Provides a GUI (`vrdoctor gui`, dark mode by default) and a full CLI.
 
 mod gui;
+mod smooth;
 
 use std::collections::BTreeMap;
 use std::env;
@@ -454,13 +455,17 @@ fn cmd_uninstall(args: &[String]) {
 }
 
 pub(crate) fn config_dir() -> PathBuf {
-    env::var_os("XDG_CONFIG_HOME").map(PathBuf::from)
+    // Empty XDG_CONFIG_HOME counts as unset, per the XDG spec (this
+    // matches uninstall_roots); otherwise an empty value makes this a
+    // relative path, and config + the Smooth-mode backup would land
+    // in ./vrdoctor/ next to wherever the app was launched from.
+    env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()).map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env::var("HOME").unwrap_or_default()).join(".config"))
         .join("vrdoctor")
 }
 
 fn legacy_config_dir() -> PathBuf {
-    env::var_os("XDG_CONFIG_HOME").map(PathBuf::from)
+    env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()).map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env::var("HOME").unwrap_or_default()).join(".config"))
         .join("quest3-launcher")
 }
@@ -2376,6 +2381,7 @@ USAGE:
   vrdoctor remove-game --name "My Game"
   vrdoctor launch [--backend wivrn|alvr|steamlink] [--game <custom-name|appid|steam-name|path>]
   vrdoctor config                   Create/show config (~/.config/vrdoctor/config.conf)
+  vrdoctor smooth [--dry-run|--restore]  One-click steady-streaming preset (WiVRn VAAPI + H.265, 90 Hz, 100% render scale); --dry-run only prints what would change, --restore puts your old settings back
 
 Custom games: almost any game file — executables (ELF/shebang/+x, any extension),
 .AppImage, scripts (.sh .py .pl .rb .js), .jar, .love, Windows .exe/.bat/.cmd/.msi
@@ -2387,6 +2393,47 @@ Add them in the GUI or with add-game. Stored in ~/.config/vrdoctor/custom_games.
 Backends: wivrn (recommended, Linux-native) · alvr (SteamVR fallback) · steamlink
 GUI theme defaults to dark (theme=dark in config; toggle inside the GUI).
 "#);
+}
+
+fn cmd_smooth(args: &[String]) {
+    let home = PathBuf::from(env::var("HOME").unwrap_or_default());
+    let install = smooth::WivrnInstall {
+        native: which("wivrn-server").is_some() || which("wivrn-dashboard").is_some(),
+        flatpak: flatpak_installed("io.github.wivrn.wivrn"),
+    };
+    if args.iter().any(|a| a == "--restore") {
+        let mut cfg = load_config();
+        match smooth::restore_smooth(&mut cfg) {
+            Ok(lines) => {
+                if let Err(e) = save_config(&cfg) { eprintln!("Restored, but could not save VRDoctor's own config: {e}"); std::process::exit(1); }
+                println!("Smooth mode undone:");
+                for l in lines { println!("  {l}"); }
+            }
+            Err(e) => { eprintln!("{e}"); std::process::exit(1); }
+        }
+        return;
+    }
+    let mut cfg = load_config();
+    if args.iter().any(|a| a == "--dry-run") {
+        let plan = smooth::plan_smooth(&cfg, &home, install);
+        if plan.changes.is_empty() {
+            println!("Smooth mode is already on — nothing would change (90 Hz, 100%, VAAPI + H.265).");
+        } else {
+            println!("Smooth mode would change (nothing written):");
+            for c in &plan.changes { println!("  {}: {} → {}", c.what, c.before, c.after); }
+            println!("Run `vrdoctor smooth` to apply it.");
+        }
+        return;
+    }
+    match smooth::apply_smooth(&mut cfg, &home, install) {
+        Ok(lines) => {
+            if let Err(e) = save_config(&cfg) { eprintln!("WiVRn config updated and the backup was saved, but VRDoctor's own config could not be saved: {e} — run `vrdoctor smooth --restore` to undo the WiVRn change."); std::process::exit(1); }
+            println!("Smooth mode on:");
+            for l in lines { println!("  {l}"); }
+            println!("\nNote: bitrate, streaming resolution and the headset refresh rate are set in the WiVRn app on the Quest — no PC setting can change those.");
+        }
+        Err(e) => { eprintln!("Smooth mode failed: {e}"); std::process::exit(1); }
+    }
 }
 
 fn main() {
@@ -2470,6 +2517,7 @@ fn main() {
         "vr" => cmd_vr(&args[1..]),
         "uninstall" => cmd_uninstall(&args[1..]),
         "update" => cmd_update(&args[1..]),
+        "smooth" => cmd_smooth(&args[1..]),
         "add-game" => add_game_cli(&args[1..]),
         "remove-game" => remove_game_cli(&args[1..]),
         "launch" | "play" => launch(&args[1..]),

@@ -157,6 +157,48 @@ headset, **VRDoctor VR → ⚙ Settings**:
 - **Panel size + Recenter** (in-headset) — make the floating panel
   bigger or smaller, and re-place it in front of you, from the header's
   **◎ Recenter** button.
+
+## 🌊 Smooth mode (one-click steady streaming)
+
+**Settings → Smooth mode**, or from a terminal:
+
+```bash
+vrdoctor smooth            # apply it
+vrdoctor smooth --dry-run  # only print what would change, write nothing
+vrdoctor smooth --restore  # put your old settings back
+```
+
+One click puts the whole streaming chain into its steadiest shape for
+home Wi-Fi on an AMD card. It sets exactly three things:
+
+| What | Set to | Why |
+|---|---|---|
+| WiVRn encoder (`~/.config/wivrn/config.json`, or the Flatpak path when WiVRn is the Flatpak) | `{"encoder": "vaapi", "codec": "h265"}` | VAAPI is the hardware encoder WiVRn's docs name for AMD/Intel GPUs; H.265 compresses better than H.264 at the same bitrate, so the same Wi-Fi carries a cleaner stream with fewer stalls. This pins the encoder instead of WiVRn's default order (Vulkan Video first, if supported) — VAAPI on AMD is the known-good path. |
+| Refresh rate | 90 Hz | The Quest 3's standard smooth target. 120 Hz asks the GPU and the encoder for a third more frames every second; over Wi-Fi the steadier choice wins. |
+| VR resolution | 100% | Native — no supersampling tax on the GPU and no oversized frames for the encoder. If you had it cranked to 150–200%, Smooth mode brings it back to native. |
+
+What it deliberately does **not** set: **bitrate, foveated rendering,
+streaming resolution, and the headset refresh rate.** None of those keys
+exist in the WiVRn *server* config — they are chosen in the WiVRn app
+on the Quest itself (verified against WiVRn's own
+[configuration.md](https://github.com/WiVRn/WiVRn/blob/master/docs/configuration.md),
+which lists the full server schema). No PC-side app can set them, and
+Smooth mode doesn't pretend otherwise.
+
+**Undoing it:** before changing anything, Smooth mode saves your
+previous values to `~/.config/vrdoctor/smooth-backup.conf`. Click
+**↩ Restore previous settings** in Settings (it appears once Smooth
+mode has been applied) or run `vrdoctor smooth --restore`. That puts
+every value back — including removing the WiVRn `encoder` key again if
+it wasn't set before — and deletes the backup. Applying Smooth mode
+twice keeps the original backup, so restore always returns to the
+state before you first applied it.
+
+The WiVRn config is **merged, never rewritten**: only the `encoder`
+key is touched; every other key in your `config.json` is left exactly
+as it was. If the file doesn't exist yet, Smooth mode creates it with
+just the encoder setting. If the file isn't a JSON object at all,
+Smooth mode refuses to touch it and tells you why.
 - Plus the basics: dark mode, accent colour (teal/red), default
   backend.
 
